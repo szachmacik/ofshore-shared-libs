@@ -22,9 +22,16 @@ export interface ClaudeOptions {
 const DEFAULT_MODEL = "claude-haiku-4-5-20251001"; // cheapest, fastest
 
 function getKey(): string {
-  const key = process.env.ANTHROPIC_API_KEY || process.env.VITE_ANTHROPIC_API_KEY || "";
+  const key = process.env.ANTHROPIC_API_KEY || "";
   if (!key) throw new Error("ANTHROPIC_API_KEY not set");
   return key;
+}
+
+function requestOptions(opts: ClaudeOptions, defaultMaxTokens: number) {
+  const maxTokens = opts.maxTokens ?? defaultMaxTokens;
+  if (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 8192) throw new Error("maxTokens must be between 1 and 8192");
+  if (opts.temperature !== undefined && (!Number.isFinite(opts.temperature) || opts.temperature < 0 || opts.temperature > 1)) throw new Error("temperature must be between 0 and 1");
+  return { model: opts.model ?? DEFAULT_MODEL, max_tokens: maxTokens, ...(opts.temperature === undefined ? {} : { temperature: opts.temperature }), ...(opts.system ? { system: opts.system } : {}) };
 }
 
 /**
@@ -41,17 +48,14 @@ export async function askClaude(
       "anthropic-version": "2023-06-01",
       "content-type": "application/json",
     },
-    body: JSON.stringify({
-      model: opts.model ?? DEFAULT_MODEL,
-      max_tokens: opts.maxTokens ?? 1024,
-      temperature: opts.temperature ?? 0.3,
-      system: opts.system,
-      messages: [{ role: "user", content: prompt }],
-    }),
+    signal: AbortSignal.timeout(30_000),
+    body: JSON.stringify({ ...requestOptions(opts, 1024), messages: [{ role: "user", content: prompt }] }),
   });
   if (!res.ok) throw new Error(`Claude API error: ${res.status}`);
-  const data = await res.json();
-  return data.content[0].text;
+  const data = await res.json() as { content?: Array<{ type?: string; text?: string }> };
+  const text = data.content?.find((item) => item.type === "text")?.text;
+  if (typeof text !== "string") throw new Error("Claude API returned no text content");
+  return text;
 }
 
 /**
@@ -68,12 +72,8 @@ export async function chatClaude(
       "anthropic-version": "2023-06-01",
       "content-type": "application/json",
     },
-    body: JSON.stringify({
-      model: opts.model ?? DEFAULT_MODEL,
-      max_tokens: opts.maxTokens ?? 2048,
-      system: opts.system,
-      messages,
-    }),
+    signal: AbortSignal.timeout(30_000),
+    body: JSON.stringify({ ...requestOptions(opts, 2048), messages }),
   });
   if (!res.ok) throw new Error(`Claude API error: ${res.status}`);
   const data = await res.json();
@@ -109,29 +109,31 @@ export async function* streamClaude(
       "anthropic-version": "2023-06-01",
       "content-type": "application/json",
     },
-    body: JSON.stringify({
-      model: opts.model ?? DEFAULT_MODEL,
-      max_tokens: opts.maxTokens ?? 2048,
-      stream: true,
-      system: opts.system,
-      messages: [{ role: "user", content: prompt }],
-    }),
+    signal: AbortSignal.timeout(120_000),
+    body: JSON.stringify({ ...requestOptions(opts, 2048), stream: true, messages: [{ role: "user", content: prompt }] }),
   });
   if (!res.ok || !res.body) throw new Error(`Claude stream error: ${res.status}`);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    const lines = decoder.decode(value).split("\n").filter(Boolean);
-    for (const line of lines) {
-      if (!line.startsWith("data: ")) continue;
-      try {
-        const data = JSON.parse(line.slice(6));
-        if (data.type === "content_block_delta") {
-          yield data.delta.text ?? "";
-        }
-      } catch { /* skip */ }
+  let buffer = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const rawLine of lines) {
+        const line = rawLine.trimEnd();
+        if (!line.startsWith("data: ")) continue;
+        const payload = line.slice(6);
+        if (payload === "[DONE]") return;
+        const data = JSON.parse(payload) as { type?: string; delta?: { type?: string; text?: string } };
+        if (data.type === "error") throw new Error("Claude streaming API returned an error");
+        if (data.type === "content_block_delta" && data.delta?.type === "text_delta") yield data.delta.text ?? "";
+      }
+      if (done) break;
     }
+  } finally {
+    reader.releaseLock();
   }
 }

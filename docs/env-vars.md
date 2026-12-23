@@ -19,7 +19,7 @@ NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=pk_live_...  # Klucz publiczny (frontend)
 ```env
 PAYNOW_ACCESS_KEY=...      # Klucz dostępu z panelu PayNow
 PAYNOW_SIGNATURE_KEY=...   # Klucz do podpisywania żądań
-PAYNOW_SANDBOX=true        # true = środowisko testowe, false = produkcja
+PAYNOW_ENVIRONMENT=sandbox # sandbox lub production
 ```
 
 **Gdzie pobrać:** https://panel.paynow.pl → Ustawienia → Klucze API  
@@ -30,9 +30,9 @@ PAYNOW_SANDBOX=true        # true = środowisko testowe, false = produkcja
 ## payments/zen-service.ts (BLIK, karta, Google Pay, Apple Pay)
 
 ```env
-ZEN_API_KEY=...            # Klucz API Zen.com
-ZEN_MERCHANT_ID=...        # ID merchantu
-ZEN_SANDBOX=true           # true = środowisko testowe
+ZEN_TERMINAL_UUID=...     # Terminal UUID z panelu Zen.com
+ZEN_SECRET_KEY=...        # Klucz podpisu
+ZEN_ENVIRONMENT=sandbox   # sandbox lub production
 ```
 
 **Gdzie pobrać:** https://dashboard.zen.com → API Keys
@@ -75,7 +75,7 @@ BASELINKER_TOKEN=...       # Token API Baselinker
 ## utils/infakt-service.ts (Faktury VAT)
 
 ```env
-INFAKT_API_KEY=...         # Klucz API inFakt
+INFAKT_API_KEY=...         # Klucz API inFakt (uwaga: obecny moduł pobiera klucz z ustawień przeglądarki; nie używać w produkcji)
 ```
 
 **Gdzie pobrać:** https://app.infakt.pl → Ustawienia → API

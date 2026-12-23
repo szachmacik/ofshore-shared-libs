@@ -5,9 +5,7 @@ import crypto from 'crypto';
  * Implements server-side event tracking and Advanced Matching.
  */
 
-const PIXEL_ID = process.env.META_PIXEL_ID || "1234567890"; // Mock ID
-const ACCESS_TOKEN = process.env.META_CAPI_TOKEN || "EAAB..."; // Mock Token
-const API_VERSION = "v18.0";
+const API_VERSION = "v25.0";
 
 /**
  * Hash data using SHA-256 as required by Meta for Advanced Matching.
@@ -38,9 +36,12 @@ export async function sendMetaCapiEvent(
         contents?: any[];
     }
 ) {
-    if (!ACCESS_TOKEN || ACCESS_TOKEN === "EAAB...") {
-        console.warn(`[MetaCAPI] Missing access token. Skipping event: ${eventName}`);
-        return { success: false, reason: "missing_token" };
+    const pixelId = process.env.META_PIXEL_ID;
+    const accessToken = process.env.META_CAPI_TOKEN;
+    if (!pixelId || !accessToken) return { success: false, reason: "missing_configuration" };
+    if (!/^[A-Za-z0-9_.-]{1,100}$/.test(eventName)) return { success: false, reason: "invalid_event_name" };
+    if (eventData.value !== undefined && (!Number.isFinite(eventData.value) || eventData.value < 0)) {
+        return { success: false, reason: "invalid_event_value" };
     }
 
     try {
@@ -69,18 +70,18 @@ export async function sendMetaCapiEvent(
             ]
         };
 
-        const response = await fetch(`https://graph.facebook.com/${API_VERSION}/${PIXEL_ID}/events?access_token=${ACCESS_TOKEN}`, {
+        const response = await fetch(`https://graph.facebook.com/${API_VERSION}/${encodeURIComponent(pixelId)}/events`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${accessToken}` },
+            body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(15_000),
         });
+        if (!response.ok) return { success: false, reason: "meta_api_error", status: response.status };
+        const result = await response.json() as { events_received?: number; error?: unknown };
+        if (result.error) return { success: false, reason: "meta_api_error", status: response.status };
+        return { success: true, eventsReceived: result.events_received ?? 0 };
 
-        const result = await response.json();
-        console.log(`[MetaCAPI] Event ${eventName} sent.`, result);
-        return { success: true, result };
-
-    } catch (error) {
-        console.error(`[MetaCAPI] Failed to send event ${eventName}:`, error);
-        return { success: false, error };
+    } catch {
+        return { success: false, reason: "network_error" };
     }
 }
