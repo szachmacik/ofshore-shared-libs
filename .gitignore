@@ -29,3 +29,8 @@ Thumbs.db
 .vscode/
 .idea/
 *.swp
+target/
+__pycache__/
+*.pyc
+.venv/
+venv/
